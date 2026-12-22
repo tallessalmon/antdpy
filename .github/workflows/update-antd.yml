@@ -1,0 +1,90 @@
+name: Atualizar antd
+
+# Todo dia verifica se saiu uma versão nova do antd (no mesmo major que o front usa).
+# Se saiu: atualiza o front, recompila src/antdpy/static, roda os testes, sobe a versão
+# de correção do antdpy e abre (ou atualiza) um pull request.
+on:
+  schedule:
+    - cron: "17 9 * * *"   # 06:17 em Brasília
+  workflow_dispatch:        # permite rodar na mão pela aba Actions
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-antd
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Verificar versão nova
+        id: check
+        run: |
+          CURRENT=$(node -p "require('./frontend/package-lock.json').packages['node_modules/antd'].version")
+          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
+          node .github/scripts/antd-latest.mjs "$CURRENT" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Avisar sobre major novo
+        if: steps.check.outputs.newest_major != ''
+        run: |
+          echo "::warning::Saiu o antd ${{ steps.check.outputs.newest_major }} (major novo). Ele não é instalado sozinho: precisa de atualização manual."
+
+      - name: Atualizar antd
+        id: update
+        if: steps.check.outputs.latest != steps.check.outputs.current
+        working-directory: frontend
+        run: |
+          npm ci
+          npm install "antd@^${{ steps.check.outputs.latest }}"
+          npm test
+          npm run build
+
+      - uses: actions/setup-python@v5
+        if: steps.update.outcome == 'success'
+        with:
+          python-version: "3.13"
+
+      - name: Subir versão do antdpy e testar
+        id: bump
+        if: steps.update.outcome == 'success'
+        run: |
+          OLD=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          IFS=. read -r MA MI PA <<< "$OLD"
+          NEW="$MA.$MI.$((PA + 1))"
+          sed -i "s/^version = \"$OLD\"/version = \"$NEW\"/" pyproject.toml
+          sed -i "s/^__version__ = \"$OLD\"/__version__ = \"$NEW\"/" src/antdpy/__init__.py
+          echo "version=$NEW" >> "$GITHUB_OUTPUT"
+          pip install -e ".[dev]"
+          pytest -q
+
+      - name: Abrir pull request
+        if: steps.bump.outcome == 'success'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: auto/update-antd
+          delete-branch: true
+          commit-message: "Atualiza antd de ${{ steps.check.outputs.current }} para ${{ steps.check.outputs.latest }} (antdpy ${{ steps.bump.outputs.version }})"
+          title: "Atualiza antd para ${{ steps.check.outputs.latest }}"
+          body: |
+            Atualização automática do antd: **${{ steps.check.outputs.current }} → ${{ steps.check.outputs.latest }}**.
+
+            - `frontend/package.json` e `package-lock.json` atualizados
+            - front recompilado em `src/antdpy/static`
+            - versão do antdpy: **${{ steps.bump.outputs.version }}**
+            - testes do front (vitest) e do Python (pytest) passaram
+
+            Changelog: https://ant.design/changelog
+
+            Depois do merge, publique uma Release `v${{ steps.bump.outputs.version }}` para enviar ao PyPI.
+          labels: dependencies
