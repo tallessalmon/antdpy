@@ -5,4 +5,4 @@ from .app import App, Context, State
 from .core import UNSET, Component
 
 __all__ = ["App", "Context", "State", "Component", "UNSET", "ui"]
-__version__ = "0.1.0"
+__version__ = "0.1.1"

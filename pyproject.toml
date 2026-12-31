@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "antdpy"
-version = "0.1.0"
+version = "0.1.1"
 description = "Ant Design para Python: declare a UI em Python, renderize com React + Antd."
 readme = "README.md"
 license = "MIT"
